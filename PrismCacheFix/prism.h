@@ -9,7 +9,7 @@ namespace prism
 	public:
 		char* string;			//0x0008 (0x08)
 		int32_t size;			//0x0010 (0x04)
-		int32_t capacity;		//0x0014 (0x04) Not 100% sure but its the only thing that makes sense here
+		int32_t capacity;		//0x0014 (0x04)
 
 		// V-Table
 		virtual void Function0();
@@ -49,11 +49,43 @@ namespace prism
 	static_assert(sizeof(fs_cache_entry) == 0x14C); 
 
 
+	class unk_file_info // Size: 0x0020
+	{
+	public:
+		char pad_0000[8]; //0x0000 (0x08)
+		class string_dyn_t file_path; //0x0008 (0x18)
+	};
+	static_assert(sizeof(unk_file_info) == 0x20);
 
-	typedef fs_cache_entry* (__fastcall* fs_get_cache_t) (char** file_path, int device_type);
-	typedef void (__fastcall* fs_cache_destructor_t) (fs_cache_entry* cache_entry);
-	typedef void (__fastcall* fs_cache_remove) (char** file_path, int device_type);
-	typedef __int64 (*g_load_save_t) (volatile signed __int32* pointer, char** save_path);
+	class gameplay_loading_task_t // Size: 0x02E4
+	{
+	public:
+		char pad_0000[712]; //0x0000 (0x2c8)
+		unk_file_info* file_info; //0x02C8 (0x08)
+		char pad_02D0[8]; //0x02D0 (0x08)
+		uint32_t slot; //0x02D8 (0x04)
+		char pad_02DC[4]; //0x02DC (0x04)
+		uint32_t type; //0x02E0 (0x04)
+	};
+	static_assert(sizeof(gameplay_loading_task_t) == 0x2E4);
+
+
+
+	typedef void(*fs_cache_remove_t) (
+		char** file_path,
+		int device_type
+		);
+	inline fs_cache_remove_t fs_cache_remove;
+
+
+	typedef fs_cache_entry* (__fastcall* fs_get_cache_t) (
+		char** file_path,
+		int device_type
+	);
+	inline fs_get_cache_t fs_get_cache;
+
+
+	typedef __int64 (*g_load_save_t) (gameplay_loading_task_t* save_load_data);
 	typedef __int64 (*bullet_stop_server) (__int64* a1, char a2);
 }
 
