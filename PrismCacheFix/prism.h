@@ -1,3 +1,10 @@
+/*----------------------------------------*/
+// Project	: PrismCacheFix
+// File		: prism.h
+//
+// Author	: Baldywaldy09 | Hunter - github.com/Baldywaldy09
+/*-----------------------------------------*/
+
 #pragma once
 using namespace std;
 #pragma pack(push, 1)

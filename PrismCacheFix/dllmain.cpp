@@ -1,3 +1,10 @@
+/*----------------------------------------*/
+// Project	: PrismCacheFix
+// File		: dllmain.cpp
+//
+// Author	: Baldywaldy09 | Hunter - github.com/Baldywaldy09
+/*-----------------------------------------*/
+
 #include <windows.h>
 #include <iostream>
 #include <string>
