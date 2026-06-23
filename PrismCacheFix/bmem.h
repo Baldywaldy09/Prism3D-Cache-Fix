@@ -1,164 +1,208 @@
-// "bmem" - Baldy-Memory 
-// Custom memory editing functions
+/*----------------------------------------*/
+// Project	: PrismCacheFix
+// File		: bmem.h
+//
+// Author	: Baldywaldy09 | Hunter - github.com/Baldywaldy09
+/*-----------------------------------------*/
 
 #pragma once
 
 #include <windows.h>
-#include <tlhelp32.h>
-#include <iostream>
+#include <cstdint>
 #include <string>
-#include <locale>
-#include <codecvt>
+#include <sstream>
 #include <vector>
-#include <algorithm>
+#include <map>
 
-#pragma comment(lib, "../Lib/minhook.x64.lib")
-#include <MinHook/MinHook.h>"
+#define MINHOOK_ENABLED 1
+
+#if MINHOOK_ENABLED
+#include <MinHook/MinHook.h>
+#pragma comment(lib, "minhook.x64.lib")
+#endif
 
 namespace bmem
 {
-    struct pattern_byte
-    {
-        pattern_byte() : ignore(true) {}
+	// custom byte type
+	struct pattern_byte
+	{
+		uint8_t byte{};
+		bool ignore{};
+	};
 
-        explicit pattern_byte(const std::string& byte_string, const bool ignore_this = false) : ignore(ignore_this),
-            data(string_to_uint8(byte_string)) {}
+	inline uintptr_t moduleBase;
+	inline uint64_t moduleSize;
+	inline std::string appliedModule = "";
 
-        bool ignore;
-        uint8_t data;
+	inline bool setModule(std::string module)
+	{
+		if (appliedModule == module)
+			return true;
 
-    private:
-        static uint8_t string_to_uint8(const std::string& str)
-        {
-            std::istringstream iss(str);
-            uint32_t ret;
+		if (module == "current")
+			moduleBase = (uintptr_t)GetModuleHandleA(nullptr);
+		else
+			moduleBase = (uintptr_t)GetModuleHandleA(module.c_str());
 
-            if (iss >> std::hex >> ret) return static_cast<uint8_t>(ret);
-
-            return 0;
-        }
-    };
-
-    static bool initalized = false;
-    static uint64_t game_base;
-    static uint64_t image_size;
-
-    static void init(const char* moduleName)
-    {
-        if (initalized) { return; }
-
-        if (moduleName == "currentproc") { moduleName = nullptr; }
-
-        game_base = reinterpret_cast<uintptr_t>(GetModuleHandleA(moduleName));
-        const auto header = reinterpret_cast<const IMAGE_DOS_HEADER*>(game_base);
-        const auto nt_header = reinterpret_cast<const IMAGE_NT_HEADERS64*>(reinterpret_cast<const uint8_t*>(header) + header->e_lfanew);
-        image_size = nt_header->OptionalHeader.SizeOfImage;
-
-        MH_Initialize();
-    }
-
-    static uint64_t getGameBase(const char* moduleName = "currentproc")
-    {
-        init(moduleName);
-
-        return game_base;
-    }
-
-    static uint64_t getAddressFromPattern(const std::string pattern, const char* moduleName = "currentproc")
-    {
-        init(moduleName);
-
-        std::vector<pattern_byte> p;
-        std::istringstream iss(pattern);
-        std::string w;
-
-        while (iss >> w)
-        {
-            if (w[0] == '?')
-            {
-                // Wildcard
-                p.emplace_back();
-            }
-            else if (w.length() == 2 && isxdigit(w[0]) && isxdigit(w[1]))
-            {
-                // Hex
-                p.emplace_back(w);
-            }
-            else  return NULL;
-        }
-
-        for (uint64_t i = 0; i < image_size; i++)
-        {
-            auto current_byte = reinterpret_cast<uint8_t*>(game_base + i);
-            auto found = true;
-
-            for (size_t ps = 0; ps < p.size(); ps++)
-            {
-                if (p[ps].ignore == false && current_byte[ps] != p[ps].data)
-                {
-                    found = false;
-                    break;
-                }
-            }
-
-            if (found) return reinterpret_cast<uint64_t>(current_byte);
-        }
-
-        return NULL;
-    }
-
-    template <typename T>
-    static constexpr auto relativeToAbsolute(uintptr_t address, int addressOffset, int instructionCount) noexcept
-    {
-        return (T)(address + instructionCount + *reinterpret_cast<std::int32_t*>(address + addressOffset));
-    }
-
-    static uintptr_t FindDMAAddy(uintptr_t ptr, std::vector<unsigned int> offsets)
-    {
-        uintptr_t addr = ptr;
-        for (unsigned int i = 0; i < offsets.size(); ++i)
-        {
-            addr = *(uintptr_t*)addr;
-            addr += offsets[i];
-        }
-        return addr;
-    }
+		if (!moduleBase)
+			return false;
 
 
-    static void createJump(uintptr_t jumpAtAddress, uintptr_t jumpToAddress)
-    {
-        // Minhook is for "hooking" but in short it basically makes a jump to a address
-        // with the added feature of auto making trampolines
-        MH_CreateHook((LPVOID)jumpAtAddress, (LPVOID)jumpToAddress, nullptr);
-        MH_EnableHook((LPVOID)jumpAtAddress);
-    }
+		const auto* header = (IMAGE_DOS_HEADER*)moduleBase;
+		const auto* nt_header = (IMAGE_NT_HEADERS64*)((uint8_t*)header + header->e_lfanew);
+		moduleSize = nt_header->OptionalHeader.SizeOfImage;
 
-    static void createCall(uintptr_t callAtAddress, uintptr_t addressToCall)
-    {
-        // Create a jump since minhook auto supports trampolines if needed
-        createJump(callAtAddress, addressToCall);
+		appliedModule = module;
+		return true;
+	}
 
-        // Change the jump to a call
-        DWORD old_protect;
-        VirtualProtect(reinterpret_cast<void*>(callAtAddress), 1, PAGE_EXECUTE_READWRITE, &old_protect);
-        *reinterpret_cast<uint8_t*>(callAtAddress) = 0xE8; // E8 = call;
-        VirtualProtect(reinterpret_cast<void*>(callAtAddress), 1, old_protect, &old_protect);
-    }
 
-    // Encodes a address into a custom offset
-    static inline size_t derelocate(const size_t val)
-    {
-        if (!val) return 0;
 
-        return (val - bmem::getGameBase()) + 0x140000000;
-    }
-}
+	inline uintptr_t patternScan(const char* patternSTR, std::string moduleToSet = "current")
+	{
+		if (!setModule(moduleToSet))
+			return 0;
 
-// Decodes a custom offset into a full address
-// Example Useage: 0x1420F7484_offset
-static inline size_t operator"" _offset(const size_t val)
-{
-    if (!val) return 0;
+		std::vector<pattern_byte> pattern;
 
-    return bmem::getGameBase() + (val - 0x140000000);
+		std::istringstream stream(patternSTR);
+		std::string token;
+		while (stream >> token) {
+			if (token.length() > 2 || token.length() < 1)
+				return 0; // Invalid pattern
+
+			pattern_byte pbyte;
+			if (token == "??" || token == "?") {
+				pbyte.ignore = true;
+			}
+			else
+			{
+				unsigned int byte;
+				std::istringstream(token) >> std::hex >> byte;
+				pbyte.byte = (uint8_t)byte;
+			}
+
+			pattern.push_back(pbyte);
+		}
+
+		if (pattern[0].ignore) {
+			return 0;
+		}
+
+		uintptr_t patternStart = 0;
+		for (uint64_t i = 0; i <= moduleSize - pattern.size(); i++)
+		{
+			bool matched = true;
+			for (size_t j = 0; j < pattern.size(); j++)
+			{
+				if (pattern[j].ignore)
+					continue;
+
+				uint8_t currentByte = *(uint8_t*)(moduleBase + i + j);
+				if (currentByte != pattern[j].byte)
+				{
+					matched = false;
+					break; // Pattern doesnt fit
+				}
+			}
+
+			if (matched)
+			{
+				patternStart = moduleBase + i;
+				break; // We found the pattern, stop scanning the module
+			}
+		}
+
+		return patternStart;
+	}
+
+	inline bool isAddressValid(uintptr_t address)
+	{
+		if (address < moduleBase || address > moduleBase + moduleSize)
+			return false;
+
+		return true;
+	}
+
+	inline uintptr_t relativeToAbsolute(uintptr_t instructionAddress, int offsetToAbsolute, int instructionSize)
+	{
+		int32_t relativeOffset = *reinterpret_cast<int32_t*>(instructionAddress + offsetToAbsolute);
+		uintptr_t absoluteAddress = instructionAddress + instructionSize + relativeOffset;
+		return absoluteAddress;
+	}
+
+
+	// Allocates memory within 2gb of a target
+	inline void* allocateNear(void* target)
+	{
+		SYSTEM_INFO sysInfo;
+		GetSystemInfo(&sysInfo);
+
+		uint64_t pageSize = sysInfo.dwPageSize;
+		uint64_t start = (uint64_t)target;
+
+		uint64_t min = start > 0x7FFFFFFF ? start - 0x7FFFFFFF : 0;
+		uint64_t max = start + 0x7FFFFFFF;
+
+		for (uint64_t addr = min; addr < max; addr += pageSize)
+		{
+			void* mem = VirtualAlloc(
+				(void*)addr,
+				pageSize,
+				MEM_RESERVE | MEM_COMMIT,
+				PAGE_EXECUTE_READWRITE
+			);
+
+			if (mem)
+			{
+				int64_t diff = (int64_t)mem - (int64_t)target;
+				if (diff <= INT32_MAX && diff >= INT32_MIN) {
+					return mem; // valid near allocation
+				}
+
+				// Not actually near — free and continue
+				VirtualFree(mem, 0, MEM_RELEASE);
+			}
+		}
+
+		return nullptr;
+	}
+
+
+#if MINHOOK_ENABLED
+	// Will return true if error
+	inline bool minhookError(MH_STATUS result) {
+		return result != MH_OK;
+	}
+
+	inline MH_STATUS InitMinHook() {
+		return MH_Initialize();
+	}
+
+	inline void MinHookShutdown()
+	{
+		MH_RemoveHook(MH_ALL_HOOKS);
+		MH_Uninitialize();
+	}
+
+	// create and enable a hook using minhook
+	inline MH_STATUS hookFunction(LPVOID target, LPVOID detour, LPVOID* original)
+	{
+		MH_STATUS status = MH_CreateHook(target, detour, original);
+		if (status != MH_OK) {
+			return status;
+		}
+
+		status = MH_EnableHook((LPVOID)target);
+		if (status != MH_OK) {
+			return status;
+		}
+
+		return status;
+	}
+
+	inline const char* translateMinhookStatus(MH_STATUS status) {
+		return MH_StatusToString(status);
+	}
+#endif
 }
