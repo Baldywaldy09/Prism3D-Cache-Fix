@@ -23,11 +23,11 @@ void _scs_log(scs_log_type_t log_type, scs_string_t message) { game_logger(log_t
 scs_log_func_t scs_log = &_scs_log;
 
 
-PSRWLOCK swr_cache_lock = nullptr;
-prism::g_load_save_t g_load_save_original;
-prism::bullet_stop_server bullet_stop_server_original;
+prism::g_load_save_t g_load_save_original{};
+prism::bullet_stop_server bullet_stop_server_original{};
 
-prism::io_cache_entry_t*** first_entry_pointer;
+prism::io_cache_entry_t*** entry_array_pointer{};
+uint64_t* file_cache_array_size{};
 
 
 uint64_t hooked_load_save(prism::gameplay_loading_task_t* save_load_data) {
@@ -46,35 +46,18 @@ uint64_t hooked_bullet_stop_server(uint64_t a1, char a2)
 {
 	scs_log(0, "Request to reload game | Clearing all file cache...");
 
-	prism::io_cache_entry_t* first_entry = **first_entry_pointer;
-	if (!first_entry)
-	{
-		scs_log(2, "Fist cache entry not found!");
-		return bullet_stop_server_original(a1, a2);
+	uint64_t size = *file_cache_array_size; //copy
+	prism::io_cache_entry_t** entry_array = *entry_array_pointer;
+	for (uint64_t i = 0; i < size; i++) {
+		prism::io_cache_entry_t* entry = entry_array[i];
+		if (!entry) continue;
+
+		scs_log(0, entry->file_path.string);
+		prism::fs_cache_remove(&entry->file_path.string, 1);
 	}
 
 	std::stringstream ss;
-	ss << "Found first cache entry => '" << std::hex << std::uppercase << first_entry << "'";
-	scs_log(0, ss.str().c_str());
-
-
-	int i = 0;
-	prism::io_cache_entry_t* next = first_entry;
-	while (next) {
-		if ((uint64_t)(next->next) == '\0') {
-			break;
-		}
-
-		prism::io_cache_entry_t* entry_to_remove = next;
-		next = next->next;
-
-		prism::fs_cache_remove(&entry_to_remove->file_path.string, 1);
-
-		i++;
-	}
-
-	ss.str("");
-	ss << "Successfully removed " << std::dec << i << " cache entries!";
+	ss << "Successfully removed " << std::dec << size << " cache entries!";
 	scs_log(0, ss.str().c_str());
 
 	return bullet_stop_server_original(a1, a2);
@@ -99,7 +82,10 @@ SCSAPI_RESULT scs_telemetry_init(const scs_u32_t version, const scs_telemetry_in
 	prism::fs_cache_remove = (prism::fs_cache_remove_t)(fs_cache_remove_address);
 	uint64_t fs_get_cache_func = bmem::relativeToAbsolute(fs_cache_remove_address + 33, 1, 5);
 	prism::fs_get_cache = (prism::fs_get_cache_t)(fs_get_cache_func);
-	first_entry_pointer = (prism::io_cache_entry_t***)bmem::relativeToAbsolute(fs_get_cache_func + 48, 3, 7); // array_dyn_t
+
+	uint64_t file_cache_array = bmem::relativeToAbsolute(fs_get_cache_func + 48, 3, 7) - 0x08; // array_dyn_t
+	entry_array_pointer = (prism::io_cache_entry_t***)(file_cache_array + 0x08); // array_dyn_t->items
+	file_cache_array_size = (uint64_t*)(file_cache_array + 0x10); // array_dyn_t->size
 
 
 	uint64_t g_load_save = bmem::patternScan("40 55 53 56 57 41 ?? 41 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC ?? ?? ?? ?? 48 8B 91");
